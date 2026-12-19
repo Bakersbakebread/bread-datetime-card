@@ -1152,7 +1152,7 @@ class BreadDatetimeCard extends HTMLElement {
 }
 
 if (!customElements.get("bread-datetime-card")) {
-  customElements.define("bread-datetime-card", BreadTimeCard);
+  customElements.define("bread-datetime-card", BreadDatetimeCard);
 }
 
 window.customCards = window.customCards || [];

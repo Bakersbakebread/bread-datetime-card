@@ -1,0 +1,17 @@
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Optional future Node/build artifacts
+node_modules/
+npm-debug.log*
+
+# Never commit Home Assistant runtime/secrets if testing locally
+secrets.yaml
+configuration.yaml
+.storage/
+*.db
+*.log

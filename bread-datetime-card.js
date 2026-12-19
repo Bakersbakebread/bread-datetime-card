@@ -700,7 +700,7 @@ class BreadDatetimeCard extends HTMLElement {
         this._day = today.getDate();
         this._viewYear = this._year;
         this._viewMonth = this._month;
-        this._commitToHass();
+        this._onChange();
         this._updateHeader(this._hass.states[this.config.entity], {
           hasDate,
           hasTime,
@@ -729,7 +729,7 @@ class BreadDatetimeCard extends HTMLElement {
           this._hour = (this._hour + delta + 24) % 24;
           this._mode = "hour";
           this._updateTimeUI(is24h);
-          this._commitToHass();
+          this._onChange();
         }
       });
       minBtn.addEventListener("keydown", (e) => {
@@ -740,7 +740,7 @@ class BreadDatetimeCard extends HTMLElement {
           this._minute = (this._minute + delta + 60) % 60;
           this._mode = "minute";
           this._updateTimeUI(is24h);
-          this._commitToHass();
+          this._onChange();
         }
       });
 
@@ -749,14 +749,14 @@ class BreadDatetimeCard extends HTMLElement {
           if (this._hour >= 12) {
             this._hour -= 12;
             this._updateTimeUI(false);
-            this._commitToHass();
+            this._onChange();
           }
         });
         root.getElementById("pm-btn").addEventListener("click", () => {
           if (this._hour < 12) {
             this._hour += 12;
             this._updateTimeUI(false);
-            this._commitToHass();
+            this._onChange();
           }
         });
       }
@@ -787,7 +787,7 @@ class BreadDatetimeCard extends HTMLElement {
           }
         } catch (_) {}
 
-        this._commitToHass();
+        this._onChange();
 
         if (
           !cancelled &&
@@ -1098,7 +1098,7 @@ class BreadDatetimeCard extends HTMLElement {
         this._year = this._viewYear;
         this._month = this._viewMonth;
         this._day = d;
-        this._commitToHass();
+        this._onChange();
 
         const stateObj = this._hass?.states?.[this.config.entity];
         if (stateObj) {
@@ -1112,6 +1112,10 @@ class BreadDatetimeCard extends HTMLElement {
 
       grid.appendChild(btn);
     }
+  }
+
+  _onChange() {
+    if (!this._inDialog) this._commitToHass();
   }
 
   _commitToHass() {
@@ -1136,7 +1140,7 @@ class BreadDatetimeCard extends HTMLElement {
     }
 
     this._holdSyncUntil = Date.now() + 700;
-    this._hass.callService("input_datetime", "set_datetime", serviceData);
+    return this._hass.callService("input_datetime", "set_datetime", serviceData);
   }
 
   getCardSize() {
@@ -1151,8 +1155,125 @@ class BreadDatetimeCard extends HTMLElement {
   }
 }
 
+// Home Assistant dispatches ll-custom for dashboard actions using fire-dom-event.
+function openDatetimePicker(event) {
+  const config = event.detail?.bread_datetime;
+  if (!config || document.getElementById("bread-datetime-dialog")) return;
+
+  const hass = document.querySelector("home-assistant")?.hass ??
+    event.composedPath().find((node) => node.hass?.states)?.hass;
+  if (!hass) return;
+
+  const dialog = document.createElement("dialog");
+  dialog.id = "bread-datetime-dialog";
+  dialog.innerHTML = `
+    <style>
+      #bread-datetime-dialog {
+        box-sizing: border-box;
+        width: min(380px, calc(100vw - 24px));
+        max-height: calc(100vh - 32px);
+        max-height: calc(100dvh - 32px);
+        margin: auto;
+        padding: 0;
+        border: 0;
+        border-radius: var(--ha-card-border-radius, 16px);
+        background: var(--card-background-color, #fff);
+        color: var(--primary-text-color, #212121);
+        font: inherit;
+        overscroll-behavior: contain;
+        --ha-card-border-width: 0;
+        --ha-card-box-shadow: none;
+      }
+      #bread-datetime-dialog::backdrop { background: rgba(0, 0, 0, 0.48); }
+      #bread-datetime-dialog footer {
+        position: sticky;
+        bottom: 0;
+        z-index: 1;
+        text-align: right;
+        padding: 8px 12px;
+        background: inherit;
+      }
+      #bread-datetime-dialog button {
+        font: inherit;
+        font-weight: 500;
+        border: 0;
+        border-radius: 22px;
+        padding: 0 20px;
+        min-height: 44px;
+        cursor: pointer;
+        color: var(--primary-color, #0277bd);
+        background: transparent;
+      }
+      #bread-datetime-dialog .save {
+        background: var(--primary-color, #0277bd);
+        color: var(--text-primary-color, white);
+      }
+      #bread-datetime-dialog button:disabled { opacity: 0.6; cursor: default; }
+      #bread-datetime-dialog [role="alert"] {
+        color: var(--error-color, #b3261e);
+        text-align: left;
+        overflow-wrap: anywhere;
+      }
+    </style>
+    <bread-datetime-card></bread-datetime-card>
+    <footer>
+      <div role="alert"></div>
+      <button type="button" class="cancel">Cancel</button>
+      <button type="button" class="save">Save</button>
+    </footer>
+  `;
+
+  const picker = dialog.querySelector("bread-datetime-card");
+  const cancel = dialog.querySelector(".cancel");
+  const save = dialog.querySelector(".save");
+  const error = dialog.querySelector('[role="alert"]');
+  const state = hass.states[config.entity];
+  dialog.setAttribute(
+    "aria-label",
+    config.name || state?.attributes?.friendly_name || "Set date and time"
+  );
+
+  // Only the dialog owns this instance. Keep edits local until Save.
+  picker._inDialog = true;
+  if (
+    typeof config.entity === "string" &&
+    config.entity.startsWith("input_datetime.")
+  ) {
+    picker.setConfig(config);
+    picker.hass = hass;
+    save.disabled = !state || ["unknown", "unavailable"].includes(state.state);
+  } else {
+    error.textContent = "Choose an input_datetime entity for bread_datetime.";
+    save.disabled = true;
+  }
+
+  cancel.onclick = () => dialog.close();
+  dialog.oncancel = (e) => {
+    if (cancel.disabled) e.preventDefault();
+  };
+  dialog.onclose = () => dialog.remove();
+  save.onclick = async () => {
+    if (save.disabled) return;
+    save.disabled = cancel.disabled = picker.inert = true;
+    save.textContent = "Saving…";
+    error.textContent = "";
+    try {
+      await picker._commitToHass();
+      dialog.close();
+    } catch (err) {
+      error.textContent = err?.message || "Could not save. Please try again.";
+      save.disabled = cancel.disabled = picker.inert = false;
+      save.textContent = "Save";
+    }
+  };
+
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}
+
 if (!customElements.get("bread-datetime-card")) {
   customElements.define("bread-datetime-card", BreadDatetimeCard);
+  window.addEventListener("ll-custom", openDatetimePicker);
 }
 
 window.customCards = window.customCards || [];
